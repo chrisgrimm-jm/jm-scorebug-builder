@@ -39,6 +39,9 @@
   .card.below { box-shadow: 0 3px 0 var(--blue); }
   .card.dragging { opacity: .4; }
   .warn { color: var(--yellow); cursor: help; }
+  .adj { padding-left: 70px; color: var(--dim); font-size: 12px; }
+  .adj input { width: 56px; }
+  .adj button { padding: 1px 6px; }
   .grip { cursor: grab; color: var(--dim); font-size: 16px; padding: 0 2px; user-select: none; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
   .title { font-weight: 800; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -157,9 +160,61 @@ const pieceCard = (b, first) => {
       const it = edit.items[i];
       return `<div class="piece"><img class="thumb" src="${images[it.src]}">
         <span class="nm" title="${esc(it.name)}">${it.warn ? `<span class="warn" title="${esc(it.warn)}">⚠</span> ` : ''}${esc(it.name)}</span>
-        ${showVal ? `<input data-k="value" data-i="${i}" placeholder="${first.role === 'pick' ? 'option (* = fallback)' : 'value'}" value="${esc(it.value)}" style="width:150px">` : ''}</div>`;
-    }).join('');
+        ${showVal ? `<input data-k="value" data-i="${i}" placeholder="${first.role === 'pick' ? 'option (* = fallback)' : 'value'}" value="${esc(it.value)}" style="width:150px">` : ''}</div>
+        ${it.fit ? `<div class="piece adj" data-i="${i}">size <input data-adj="scale" type="number" min="10" max="300" step="5" value="${it.fit.scale}">%
+          <button data-adj="left" title="Move left">←</button><button data-adj="right" title="Move right">→</button>
+          <button data-adj="up" title="Move up">↑</button><button data-adj="down" title="Move down">↓</button>
+          <button data-adj="remove" title="Remove this logo">✕</button></div>` : ''}`;
+    }).join('') + (first.role === 'pick' ? `<div class="row"><label class="filebtn">+ Add team logo (PNG)<input type="file" accept=".png,image/png" data-addlogo hidden></label>
+      <span class="hint">scaled to fit the other teams' spot</span></div>` : '');
 };
+
+// "+ Add team logo": a bare logo PNG becomes one more option of a team folder, trimmed, scaled to fit the area the
+// folder's other options cover (keeping its shape) and centered there. it.fit keeps that fitted box so size/arrows adjust from it.
+async function addLogo(b, file) {
+  const img = await new Promise((ok, bad) => { const im = new Image(); im.onload = () => ok(im); im.onerror = () => bad(new Error('Not a PNG')); im.src = URL.createObjectURL(file); });
+  const W = img.naturalWidth, H = img.naturalHeight, c = Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0);
+  const px = ctx.getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (px[(y * W + x) * 4 + 3] > 8) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  if (x1 < 0) throw new Error('That PNG is empty');
+  const crop = Object.assign(document.createElement('canvas'), { width: x1 - x0 + 1, height: y1 - y0 + 1 });
+  crop.getContext('2d').drawImage(c, -x0, -y0);
+  const opts = b.idx.map(i => edit.items[i]).filter(i => !i.fit);
+  const area = opts.length ? opts : b.idx.map(i => edit.items[i]);
+  const ax = Math.min(...area.map(i => i.x));
+  let ay = Math.min(...area.map(i => i.y));
+  const aw = Math.max(...area.map(i => i.x + i.w)) - ax;
+  let ah = Math.max(...area.map(i => i.y + i.h)) - ay;
+  for (const o of edit.items.slice(b.idx[b.idx.length - 1] + 1)) {  // a bar stacked on top hides part of the spot: fit the visible part
+    if (o.k !== 'img' || o.role !== 'always' || o.x > ax || o.x + o.w < ax + aw) continue;
+    if (o.y <= ay && o.y + o.h > ay && o.y + o.h < ay + ah - 10) { ah -= o.y + o.h - ay; ay = o.y + o.h; }
+    else if (o.y > ay + 10 && o.y < ay + ah && o.y + o.h >= ay + ah) ah = o.y - ay;
+  }
+  const k = 0.9 * Math.min(aw / crop.width, ah / crop.height);  // 90%: a little breathing room
+  const w = Math.round(crop.width * k), h = Math.round(crop.height * k);
+  const n = 1 + Math.max(0, ...Object.keys(images).map(s => +(s.match(/^img_(\d+)\.png$/) || [])[1] || 0));
+  const src = `img_${n}.png`, first = edit.items[b.idx[0]], name = file.name.replace(/\.png$/i, '');
+  images[src] = crop.toDataURL('image/png');
+  const it = { k: 'img', src, x: Math.round(ax + (aw - w) / 2), y: Math.round(ay + (ah - h) / 2), w, h, name, folder: first.folder,
+    role: 'pick', field: first.field, op: first.op, value: name };
+  it.fit = { cx: it.x + w / 2, cy: it.y + h / 2, w, h, scale: 100 };
+  edit.items.splice(b.idx[b.idx.length - 1] + 1, 0, it);
+  if (first.field) edit.sample[first.field] = name;  // show the new logo in the preview right away
+  changed(true);
+  say(`Added "${name}". Type the team's name as the Warehouse sends it in its box, then nudge size/position if needed and ${APP ? 'Save' : 'Export'}.`);
+}
+
+function adjustLogo(it, what, value) {
+  const f = it.fit;
+  if (what === 'scale') f.scale = Math.max(10, Math.min(300, +value || 100));
+  if (what === 'left') f.cx -= 2; if (what === 'right') f.cx += 2; if (what === 'up') f.cy -= 2; if (what === 'down') f.cy += 2;
+  it.w = Math.round(f.w * f.scale / 100); it.h = Math.round(f.h * f.scale / 100);
+  it.x = Math.round(f.cx - it.w / 2); it.y = Math.round(f.cy - it.h / 2);
+}
 
 const kind = t => /\{\w+\}/.test(t.tpl) ? 'LIVE TEXT' : 'FIXED TEXT · always on';
 const textCard = t => `
@@ -222,6 +277,18 @@ function renderLayers() {
       });
       return;
     }
+    card.querySelector('[data-addlogo]')?.addEventListener('change', async e => {
+      try { await addLogo(b, e.target.files[0]); } catch (err) { say(err.message, true); }
+    });
+    card.querySelectorAll('.adj [data-adj]').forEach(el => {
+      const it = edit.items[+el.closest('.adj').dataset.i], what = el.dataset.adj;
+      const go = () => {
+        if (what === 'remove') { edit.items.splice(edit.items.indexOf(it), 1); return changed(true); }
+        adjustLogo(it, what, el.value);
+        changed(false);
+      };
+      if (el.tagName === 'INPUT') el.oninput = go; else el.onclick = go;
+    });
     card.querySelectorAll('[data-k]').forEach(inp => {
       const k = inp.dataset.k;
       inp.oninput = inp.onchange = () => {
