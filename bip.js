@@ -19,9 +19,18 @@ const BIP = {
     const count = Math.min(8, balls.length + left);
     return { count, shown: balls.slice(balls.length - Math.max(0, count - left)) };
   },
+  // Three-letter team code for the lead box ("BAG LEAD"): the override list first, else the name's first word, minus "The"/"Team".
+  CODES: { 'Forgotten Rotten': 'FRG' },  // codes that aren't just the first three letters
+  code(name, codes = BIP.CODES) {
+    if (!name) return '';
+    const hit = Object.keys(codes).find(k => k.toLowerCase() === String(name).toLowerCase());
+    if (hit) return codes[hit];
+    const w = String(name).replace(/^(the|team)\s+/i, '').trim();
+    return w.slice(0, 3).toUpperCase();
+  },
   ov: (balls) => `${Math.floor(balls / 6)}.${balls % 6}`, // cricket notation: 9 legal balls = "1.3"
 
-  derive(log, firstTeam = '', secondTeam = '') {
+  derive(log, firstTeam = '', secondTeam = '', codes = BIP.CODES) {
     const teamRuns = [0, 0]; // [batted first, batted second] across all innings
     let inn = 0, I;
     const newInnings = () => {
@@ -72,8 +81,17 @@ const BIP = {
         nonStriker: ns, nonStrikerRuns: nst.r, nonStrikerBalls: nst.b,
         bowler: I.bowler, bowlerOvers: BIP.ov(bw.legal),
         bowlerFigures: `${bw.r}r-${bw.w}w ${bw.x}x`, // runs given up - wickets taken, wides bowled
+        bowlerRuns: bw.r, bowlerWickets: bw.w, bowlerWides: bw.x, // separate, so a bug can show "{bowlerRuns}-{bowlerWickets}" (10-1)
         // Chase line once the second team has batted at all: shown while they trail with balls left.
         situation: inn >= 2 && mine <= theirs && !inningsDone ? `${batting} need ${theirs - mine + 1} off ${left}` : '',
+        // Lead box (Chris 2026-12-09): 1st innings "BAG LEAD" + the batting team's score; after that the margin:
+        // "FRG TRAIL" + runs behind, "TIED", or "LEAD" + runs ahead.
+        ...(() => {
+          const word = inn === 1 ? 'LEAD' : mine < theirs ? 'TRAIL' : mine === theirs ? 'TIED' : 'LEAD';
+          const c = BIP.code(batting, codes);
+          return { battingCode: c, bowlingCode: BIP.code(bowling, codes), leadWord: word,
+                   leadValue: inn === 1 ? mine : Math.abs(theirs - mine), leadLine: `${c} ${word}`.trim() };
+        })(),
       },
       overDone: I.overDone, inningsDone, needBatter: inningsDone ? null : I.needBatter, bat: I.bat, bowler: I.bowler,
     };
@@ -94,6 +112,7 @@ if (typeof module !== 'undefined' && require.main === module) {
   assert.equal(d.values.over, '1,4,wd,wd1,0,w,2,6');
   assert.deepEqual([d.values.firstScore, d.values.outs, d.values.overs], [16, 1, '1.0']);
   assert.equal(d.values.bowlerFigures, '16r-1w 2x');
+  assert.deepEqual([d.values.bowlerRuns, d.values.bowlerWickets, d.values.bowlerWides], [16, 1, 2]);
   assert.deepEqual([d.values.striker, d.values.strikerRuns, d.values.strikerBalls], ['Franky', 4, 1]);
   assert.deepEqual([d.values.nonStriker, d.values.nonStrikerRuns, d.values.nonStrikerBalls], ['Shelfy', 8, 2]);
   assert.equal(d.overDone, true); assert.equal(d.values.situation, '');
@@ -129,6 +148,15 @@ if (typeof module !== 'undefined' && require.main === module) {
   assert.equal(d.needBatter, 0, 'A faced the 1W: A is out');
   assert.deepEqual([d.values.striker, d.values.strikerRuns], ['B', 0], 'odd run: strike swapped to B');
   assert.equal(BIP.circles('2,w1').shown.join(','), '2,w1');
+  // lead box: 1st innings = batting score, chase = margin; codes auto or from the override list
+  d = BIP.derive([ball('4'), ball('6')], 'Team Baggage', 'Forgotten Rotten');
+  assert.deepEqual([d.values.leadLine, d.values.leadValue, d.values.bowlingCode], ['BAG LEAD', 10, 'FRG']);
+  const chase = [ball('4'), ball('6'), { k: 'innings' }, ball('1')];
+  d = BIP.derive(chase, 'Team Baggage', 'Forgotten Rotten');
+  assert.deepEqual([d.values.leadLine, d.values.leadValue], ['FRG TRAIL', 9]);
+  assert.deepEqual([BIP.derive([...chase, ball('6'), ball('3')], 'Team Baggage', 'Forgotten Rotten').values.leadLine,
+    BIP.derive([...chase, ball('6'), ball('4')], 'Team Baggage', 'Forgotten Rotten').values.leadValue], ['FRG TIED', 1]);
+  assert.deepEqual([BIP.code('The Rippers'), BIP.code('Woogas'), BIP.code('Del Caribe')], ['RIP', 'WOO', 'DEL']);
   // circles: empties always = good balls left (Chris 2026-10-12)
   const c = o => { const r = BIP.circles(o); return [r.count, r.shown.join(',')]; };
   assert.deepEqual(c(''), [6, '']);
