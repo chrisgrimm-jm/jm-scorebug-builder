@@ -68,7 +68,7 @@
   <h1 id="h">Scorebug setup</h1>
   <select id="sport" hidden title="Sport"></select>
   <input id="title" placeholder="style name, e.g. Captains League bug" style="width:220px" hidden>
-  <button id="localFonts" hidden title="Chrome asks permission once, then the fonts go inside the style file">Use the fonts installed on this Mac</button>
+  <button id="localFonts" hidden title="Chrome asks permission once, then the fonts go inside the style file">Use the fonts installed on this computer</button>
   <label class="filebtn" id="openBtn" hidden>Open PSD, PNG zip or style file<input type="file" id="open" accept=".zip,.json,.psd,.otf,.ttf" multiple hidden></label>
   <label>Reference <select id="refop"><option value="0">off</option><option value=".5" selected>50%</option><option value="1">100%</option></select></label>
   <button id="auto" title="Match the pieces to the reference: picks options, stacking order, hidden pieces and finds the live text">Auto build from reference</button>
@@ -513,7 +513,7 @@ function offerLocalFonts() {
       Object.assign(fontFiles, got); await addFonts(got); rebuild(); dirty = true;
       const still = missing.filter(f => !got[f]);
       const near = still.map(m => { const fam = norm(m).slice(0, 8); return all.filter(f => norm(f.fullName).startsWith(fam)).slice(0, 4).map(f => f.fullName); }).flat();
-      say(`Loaded ${Object.keys(got).length} font${Object.keys(got).length === 1 ? '' : 's'} from this Mac` + (Object.keys(got).length ? ` (${Object.keys(got).join(', ')}); they go inside the style file.` : '.') +
+      say(`Loaded ${Object.keys(got).length} font${Object.keys(got).length === 1 ? '' : 's'} from this computer` + (Object.keys(got).length ? ` (${Object.keys(got).join(', ')}); they go inside the style file.` : '.') +
         (still.length ? `\nNot found: ${still.join(', ')}.` + (near.length ? ` Similar fonts installed: ${[...new Set(near)].join(', ')}.` : '') +
           ' If you just installed them, fully quit and reopen Chrome (it reads fonts at startup). Or select their .otf/.ttf with the PSD.' : ''), !!still.length);
       $('localFonts').hidden = !still.length;
