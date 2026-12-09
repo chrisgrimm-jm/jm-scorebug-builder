@@ -2,11 +2,11 @@
 // Used by control.html; the log lives at gfx/<tournament>/scorer/log so Undo is just "drop the last event".
 // Events: {k:'ball', t}  t = 0 dot | 1-6 runs | w wicket | w1-w3 runs + wicket (shown 1W-3W) | wd wide | wd1-wd6 wide + runs
 //         {k:'bat', slot: 0|1, name}  {k:'bowl', name}  {k:'swap'}  {k:'innings'}
-// Rules (Chris, 2026-10-09): an innings ends after 4 overs or 3 wickets · wide = 1 run, wide+N = 1+N, to team + bowler, not a ball ·
+// Rules (Chris, 2026-10-09; 4 wickets 2026-12-09): an innings ends after 4 overs or 4 wickets (the bug shows 3 out dots: sides change on the 4th) · wide = 1 run, wide+N = 1+N, to team + bowler, not a ball ·
 // a wicket is a good ball · strike swaps on odd runs (incl. runs on a wide) and at the end of every over.
 const BIP = {
   OVERS: 4,
-  WICKETS: 3,
+  WICKETS: 4,
   legal: (t) => !String(t).startsWith('wd'),
   wicket: (t) => /^w\d?$/.test(String(t)), // w, or w1-w3: runs taken on the ball, then a wicket
   runs: (t) => (t === 'w' || t === '0' ? 0 : String(t).startsWith('wd') ? 1 + (+String(t).slice(2) || 0) : /^w\d$/.test(t) ? +String(t).slice(1) : +t),
@@ -117,10 +117,12 @@ if (typeof module !== 'undefined' && require.main === module) {
   assert.deepEqual([d.values.strikerRuns, d.values.strikerBalls, d.values.nonStrikerRuns, d.values.nonStrikerBalls], [0, 0, 7, 2]);
   d = BIP.derive([{ k: 'bat', slot: 0, name: 'Jimy' }, ball('4'), { k: 'bat', slot: 0, name: 'Jimmy' }]); // typo fix keeps stats
   assert.deepEqual([d.values.striker, d.values.strikerRuns], ['Jimmy', 4]);
-  // 3 wickets end the innings: no new-batter prompt, no chase line
+  // 4 wickets end the innings (Chris 2026-12-09); after 3 it's still going and asks for the next batter
   const w3 = [...log, ball('w'), { k: 'bat', slot: 0, name: 'C' }, ball('w'), { k: 'bat', slot: 0, name: 'D' }, ball('w')];
   d = BIP.derive(w3, 'Woogas', 'Baggage');
-  assert.deepEqual([d.values.outs, d.inningsDone, d.needBatter, d.values.situation], [3, true, null, '']);
+  assert.deepEqual([d.values.outs, d.inningsDone, d.needBatter], [3, false, 0]);
+  d = BIP.derive([...w3, { k: 'bat', slot: 0, name: 'E' }, ball('w')], 'Woogas', 'Baggage');
+  assert.deepEqual([d.values.outs, d.inningsDone, d.needBatter, d.values.situation], [4, true, null, '']);
   // 1W-3W (Chris 2026-10-13): runs to batter/team/bowler, a good ball, a wicket for the bowler, the batter who faced is out
   d = BIP.derive([{ k: 'bat', slot: 0, name: 'A' }, { k: 'bat', slot: 1, name: 'B' }, { k: 'bowl', name: 'C' }, ball('2'), ball('w1')]);
   assert.deepEqual([d.values.firstScore, d.values.outs, d.values.overs, d.values.bowlerFigures], [3, 1, '0.2', '3r-1w 0x']);

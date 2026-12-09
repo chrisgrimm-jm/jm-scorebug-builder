@@ -109,7 +109,7 @@ function withOver(v) {
   const out = { ...v, ballCount: count };
   for (let i = 1; i <= 8; i++) {
     const b = shown[i - 1] || '';
-    out['ball' + i] = b === '0' ? '•' : b === 'w' ? 'W' : /^w\d$/.test(b) ? b.slice(1) + 'W' : b.startsWith('wd') ? 'WIDE' : b;
+    out['ball' + i] = b === '0' ? '.' :  // dot ball = the font's period (Chris 2026-12-09) b === 'w' ? 'W' : /^w\d$/.test(b) ? b.slice(1) + 'W' : b.startsWith('wd') ? 'WIDE' : b;
     out['ball' + i + 'Sub'] = b.startsWith('wd') ? b.slice(2) : '';
   }
   return out;
