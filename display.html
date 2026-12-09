@@ -184,10 +184,20 @@ function take(name, on, first) {
 }
 
 const fontsAdded = new Set();
-function loadFonts(fonts, urls = {}) {  // urls: the setup page's fonts (zip fonts as data URLs)
+const fontUrlsUsed = {};
+function loadFonts(fonts, urls = {}) {  // urls: the setup page's fonts (zip/style-file/this-Mac fonts as data URLs)
   const css = [...fonts].filter(f => !fontsAdded.has(f)).map(f => (fontsAdded.add(f),
-    `@font-face{font-family:"${f}";src:${urls[f] ? `url(${urls[f]})` : `local("${f}"),url(fonts/${f}.woff2),url(fonts/${f}.otf),url(fonts/${f}.ttf)`}}`)).join('');
-  document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
+    `@font-face{font-family:"${f}";src:local("${f}"),url(fonts/${f}.woff2),url(fonts/${f}.otf),url(fonts/${f}.ttf)}`)).join('');
+  if (css) document.head.appendChild(Object.assign(document.createElement('style'), { textContent: css }));
+  // The setup page's own font files win, including ones that arrive after the first preview (a face added
+  // later takes precedence over the stand-in above).
+  for (const f of fonts) if (urls[f] && fontUrlsUsed[f] !== urls[f]) {
+    fontUrlsUsed[f] = urls[f];
+    new FontFace(f, `url(${urls[f]})`).load().then(face => {
+      document.fonts.add(face);
+      Object.values(G).forEach(g => g.texts.forEach(fit));
+    }, () => {});
+  }
 }
 
 // pngedit.html (PNG scorebug setup) drives this page directly: {name, spec, values, view}, no Firebase.
