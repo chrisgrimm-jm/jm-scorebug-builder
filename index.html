@@ -165,8 +165,17 @@ const pieceCard = (b, first) => {
           <button data-adj="left" title="Move left">←</button><button data-adj="right" title="Move right">→</button>
           <button data-adj="up" title="Move up">↑</button><button data-adj="down" title="Move down">↓</button>
           <button data-adj="remove" title="Remove this logo">✕</button></div>` : ''}`;
-    }).join('') + (first.role === 'pick' ? `<div class="row"><label class="filebtn">+ Add team logo (PNG)<input type="file" accept=".png,image/png" data-addlogo hidden></label>
+    }).join('') + (b.idx.length === 1 && ['always', 'slot'].includes(first.role) ? `<div class="row">
+      <span class="hint" style="margin:0">Team logo spot for</span>
+      <select data-teamspot>${['awayTeam', 'homeTeam'].map(f => `<option ${f === (first.x + first.w / 2 < bugMid() ? 'awayTeam' : 'homeTeam') ? 'selected' : ''}>${f}</option>`).join('')}</select>
+      <button data-maketeam title="This logo becomes the fallback; add each team's PNG after">Make this a team logo spot</button></div>` : '')
+      + (first.role === 'pick' ? `<div class="row"><label class="filebtn">+ Add team logo (PNG)<input type="file" accept=".png,image/png" data-addlogo hidden></label>
       <span class="hint">scaled to fit the other teams' spot</span></div>` : '');
+};
+
+const bugMid = () => {  // the bug's own left/right halves, not the 1920 frame's (left = away, right = home)
+  const imgs = edit.items.filter(i => i.k === 'img');
+  return (Math.min(...imgs.map(i => i.x)) + Math.max(...imgs.map(i => i.x + i.w))) / 2;
 };
 
 // "+ Add team logo": a bare logo PNG becomes one more option of a team folder, trimmed, scaled to fit the area the
@@ -277,6 +286,12 @@ function renderLayers() {
       });
       return;
     }
+    card.querySelector('[data-maketeam]')?.addEventListener('click', () => {  // one fixed logo -> a folder of team options
+      const f = card.querySelector('[data-teamspot]').value;
+      Object.assign(first, { role: 'pick', field: f, value: '*', folder: `${f} logos` });  // the designer's logo = fallback
+      changed(true);
+      say(`"${first.name}" now follows ${f}. It stays as the fallback; use + Add team logo for each team.`);
+    });
     card.querySelector('[data-addlogo]')?.addEventListener('change', async e => {
       try { await addLogo(b, e.target.files[0]); } catch (err) { say(err.message, true); }
     });

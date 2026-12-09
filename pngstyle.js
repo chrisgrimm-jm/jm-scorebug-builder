@@ -85,11 +85,12 @@ const PNGStyle = (() => {
       }
       if (it.role === 'off') continue;  // in the pack but not used
       const node = { t: 'img', src: it.src, x: it.x, y: it.y, w: it.w, h: it.h, name: it.name };
-      if (it.role === 'pick' && f) {
-        if (!pickers[f]) nodes.push(pickers[f] = { t: 'g', pick: f, name: `{${f}}`, children: [] });
+      if (it.role === 'pick' && f) {  // one group per folder: two folders on the same field (team art + logo) switch independently
+        const key = f + '\u0000' + (it.folder || '');
+        if (!pickers[key]) nodes.push(pickers[key] = { t: 'g', pick: f, name: `{${f}}`, children: [] });
         node.opt = String(it.value || it.name).trim();
         if (node.opt !== '*') ((fields[f] ||= {}).options ||= []).push(node.opt);  // "*" = shown when nothing else matches
-        pickers[f].children.push(node);
+        pickers[key].children.push(node);
         continue;
       }
       if (it.role === 'slot' && f) { node.field = f; ((fields[f] ||= {}).text = true); }  // logo from a URL field
@@ -437,6 +438,10 @@ if (typeof module !== 'undefined' && require.main === module) {  // node pngstyl
   const { nodes, fields } = PNGStyle.build(edit);
   assert.deepEqual(nodes.map(n => n.pick || n.t), ['img', 'awayTeam', 'img', 'text', 'text']);
   assert.deepEqual(nodes[1].children.map(c => c.opt), ['knasty', 'rippers', '*']);
+  const two = PNGStyle.build({ width: 9, height: 9, sample: {}, items: [  // same field, two folders: two groups
+    { k: 'img', src: 'a.png', x: 0, y: 0, w: 1, h: 1, name: 'a', folder: 'Right teams', role: 'pick', field: 'homeTeam', value: 'Freezers' },
+    { k: 'img', src: 'b.png', x: 0, y: 0, w: 1, h: 1, name: 'b', folder: 'homeTeam logos', role: 'pick', field: 'homeTeam', value: '*' }] });
+  assert.equal(two.nodes.length, 2);
   assert.deepEqual(nodes[2].if, { f: 'topOrBottom', op: '=', v: 'top' });
   assert.deepEqual(fields.awayTeam, { options: ['knasty', 'rippers'], type: 'choice' });
   assert.deepEqual([fields.awayScore.type, fields.topOrBottom.type], ['number', 'choice']);
