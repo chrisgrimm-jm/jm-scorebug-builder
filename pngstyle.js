@@ -77,6 +77,8 @@ const PNGStyle = (() => {
         const node = { t: 'text', tpl: it.tpl, x: it.x, y: it.y, size: it.size, font: it.font, color: it.color,
           anchor: it.anchor, track: 0, caps: !!it.caps, name: it.tpl };
         if (it.maxw) node.maxw = it.maxw;
+        if (it.hscale) node.hscale = it.hscale;
+        if (it.runs) node.runs = it.runs.map(r => ({ tpl: r.tpl, size: r.size, font: r.font, color: r.color }));
         for (const [, tf] of it.tpl.matchAll(TEXT)) {
           const fd = (fields[tf] ||= {});
           fd.text = true;
@@ -99,7 +101,7 @@ const PNGStyle = (() => {
       if (it.role === 'if' && f) node.if = condOf(f, it.op || 'truthy', ['truthy', '!'].includes(it.op || 'truthy') ? '' : String(it.value ?? ''), fields);
       nodes.push(node);
     }
-    const fonts = [...new Set(edit.items.filter(i => i.k === 'text').map(i => i.font))].sort();
+    const fonts = [...new Set(edit.items.filter(i => i.k === 'text').flatMap(i => [i.font, ...(i.runs || []).map(r => r.font)]))].sort();
     return { width: edit.width, height: edit.height, fonts, fields: finishFields(fields), nodes };
   }
 
@@ -190,12 +192,15 @@ const PNGStyle = (() => {
     const dynamic = l => named(l) || (l.children || []).some(dynamic);
     const effectsOn = l => !!l.effects && !l.effects.disabled && Object.values(l.effects).some(e =>
       Array.isArray(e) ? e.some(x => x.enabled !== false) : e && typeof e === 'object' && e.enabled !== false);
+    const undrawnFx = l => !l.effects || l.effects.disabled ? [] :
+      Object.keys(l.effects).filter(k => !DRAWN_FX.includes(k) && enabled(l.effects[k]).length);
     const draw = (ctx, l, force) => {  // a layer or group, bottom to top, onto a full-frame canvas
       if ((l.hidden && !force) || l.adjustment) return;
       if (l.children) { for (const c of l.children) draw(ctx, c, false); return; }
       if (!l.canvas) return;
       ctx.globalAlpha = l.opacity ?? 1;
-      ctx.drawImage(l.canvas, l.left || 0, l.top || 0);
+      if (effectsOn(l)) { const fx = withEffects(l, psd.imageResources?.globalAngle ?? 120); ctx.drawImage(fx.c, fx.x, fx.y); }
+      else ctx.drawImage(l.canvas, l.left || 0, l.top || 0);
       ctx.globalAlpha = 1;
     };
     const piece = (l, extra) => {  // flatten to one cropped image, or null if it draws nothing
@@ -214,7 +219,8 @@ const PNGStyle = (() => {
       const name = (l.name || '').trim();
       const warn = [];
       const visit = x => {
-        if (effectsOn(x)) warn.push(`"${(x.name || '').trim()}" has layer effects (stroke/shadow/glow) that won't show: Layer › Rasterize › Layer Style`);
+        const missing = undrawnFx(x);
+        if (missing.length) warn.push(`"${(x.name || '').trim()}" has effects the Builder can't draw (${missing.join(', ')}): Layer › Rasterize › Layer Style`);
         if (x.clipping) warn.push(`"${(x.name || '').trim()}" is a clipping mask: merge it into the layer below`);
         if (x.adjustment) warn.push(`"${(x.name || '').trim()}" is an adjustment layer: merge it down or flatten that group`);
         if (x.blendMode && !['normal', 'pass through'].includes(x.blendMode)) warn.push(`"${(x.name || '').trim()}" uses ${x.blendMode} blending: set it to Normal or merge it`);
@@ -229,15 +235,36 @@ const PNGStyle = (() => {
     const text = l => {
       const t = l.text, st = t.style || {}, ps = t.paragraphStyle || {}, name = l.name.trim();
       const [xx, , , yy, tx, ty] = t.transform || [1, 0, 0, 1, l.left || 0, l.top || 0];
-      const tpl = /\{\w+\}/.test(name) ? name : String(t.text || name).replace(/[\r\n]+/g, ' ').trim();  // unnamed: fixed text, editable to {field}
-      const size = (st.fontSize || 24) * yy, fc = st.fillColor || { r: 255, g: 255, b: 255 };
+      const raw = String(t.text || name).replace(/[\r\n]+/g, ' ');
+      const tpl = /\{\w+\}/.test(name) ? name : raw.trim();  // unnamed: fixed text, editable to {field}
+      const hex = c => '#' + [c.r, c.g, c.b].map(v => Math.round(v ?? 255).toString(16).padStart(2, '0')).join('');
+      // style runs: one text layer with several sizes/fonts/colors ("15" big + "6" small, yellow "FR" + white "TARGET")
+      let at = 0;
+      const runs = (t.styleRuns || []).map(r => {
+        const part = raw.slice(at, at + r.length); at += r.length;
+        return { tpl: part, size: Math.round((r.style.fontSize ?? st.fontSize ?? 24) * yy * 100) / 100,
+          font: (r.style.font?.name || st.font?.name || 'BebasNeue-Regular').replace(/^'|'$/g, ''), color: hex(r.style.fillColor || st.fillColor || {}) };
+      }).filter(r => r.tpl.length);
+      const base = runs.find(r => r.tpl.trim()) || {};
+      const size = st.fontSize ? st.fontSize * yy : base.size || 24 * yy, fc = st.fillColor || { r: 255, g: 255, b: 255 };
       const anchor = { left: 'start', right: 'end', center: 'middle' }[ps.justification] || 'start';
-      const it = { k: 'text', tpl, size: Math.round(size * 100) / 100, font: (st.font?.name || 'BebasNeue-Regular').replace(/^'|'$/g, ''),
-        color: '#' + [fc.r, fc.g, fc.b].map(v => Math.round(v ?? 255).toString(16).padStart(2, '0')).join(''), anchor, caps: st.fontCaps === 2, maxw: null };
+      const it = { k: 'text', tpl, size: Math.round(size * 100) / 100, font: (st.font?.name || base.font || 'BebasNeue-Regular').replace(/^'|'$/g, ''),
+        color: st.fillColor ? hex(fc) : base.color || '#ffffff', anchor, caps: st.fontCaps === 2, maxw: null };
+      if (Math.abs(xx / yy - 1) > 0.01) it.hscale = Math.round(xx / yy * 1000) / 1000;  // stretched wider/narrower in Photoshop
+      const distinct = new Set(runs.map(r => `${r.size}|${r.font}|${r.color}`));
+      if (!/\{\w+\}/.test(name) && runs.length > 1 && distinct.size > 1) it.runs = runs;  // only when the styles really differ
       if (t.shapeType === 'box' && t.boxBounds) {  // paragraph box: fixed width, long values squeeze to fit
         const [bl, bt, br] = t.boxBounds, x0 = tx + bl * xx, w = (br - bl) * xx;
         Object.assign(it, { x: Math.round({ start: x0, end: x0 + w, middle: x0 + w / 2 }[anchor]), y: Math.round(ty + bt * yy + size * 0.85), maxw: Math.round(w) });
-      } else Object.assign(it, { x: Math.round(tx), y: Math.round(ty) });  // point text: the transform origin is the baseline
+      } else {  // point text: the transform origin is the baseline at the anchor...
+        Object.assign(it, { x: Math.round(tx), y: Math.round(ty) });
+        // ...unless Photoshop's own drawing of the layer says otherwise (some layers store their top-left corner instead)
+        if (l.right > l.left) {
+          const inkX = { start: l.left, end: l.right, middle: (l.left + l.right) / 2 }[anchor];
+          if (Math.abs(tx - inkX) > size * 0.3) it.x = Math.round(inkX);
+          if (ty < l.top + size * 0.4 || ty > l.bottom + size * 0.4) it.y = l.bottom;
+        }
+      }
       const one = name.match(/^\{(\w+)\}$/);  // the designer's sample text becomes the test value
       if (one) sample[one[1]] = t.text;
       return it;
@@ -292,6 +319,51 @@ const PNGStyle = (() => {
     const missing = [...used].filter(f => !fonts[f]);
     if (missing.length) warnings.push(`Font files not included: ${missing.join(', ')}. Add the .otf/.ttf for exact text.`);
     return { edit: { items, ref, sample, width: W, height: H }, images, fonts, warnings: [...new Set(warnings)] };
+  }
+
+  // Photoshop layer effects the browser reader doesn't draw, done here from the layer's own settings:
+  // drop shadow, outer glow, stroke (outside/inside/center) and color overlay. Others are listed as warnings.
+  const DRAWN_FX = ['dropShadow', 'outerGlow', 'stroke', 'solidFill'];
+  const px = v => (v && typeof v === 'object' ? v.value : v) || 0;
+  const rgb = (c, a = 1) => `rgba(${Math.round(c?.r ?? 0)},${Math.round(c?.g ?? 0)},${Math.round(c?.b ?? 0)},${a})`;
+  const canvasOf = (w, h) => { const c = Object.assign(document.createElement('canvas'), { width: w, height: h }); return [c, c.getContext('2d')]; };
+  const enabled = v => (Array.isArray(v) ? v : [v]).filter(e => e && typeof e === 'object' && e.enabled !== false);
+  function withEffects(l, globalAngle) {  // -> { c: canvas, x, y } in document coordinates
+    const fx = l.effects, sc = fx.scale ?? 1;
+    const all = DRAWN_FX.flatMap(k => enabled(fx[k]).map(e => [k, e]));
+    const m = Math.ceil(Math.max(4, ...all.map(([k, e]) => (px(e.size) + px(e.distance)) * sc * 2 + 4)));
+    const w = l.canvas.width + 2 * m, h = l.canvas.height + 2 * m;
+    const [base, bx] = canvasOf(w, h); bx.drawImage(l.canvas, m, m);
+    const tint = (src, color, a) => { const [c, x] = canvasOf(w, h); x.drawImage(src, 0, 0); x.globalCompositeOperation = 'source-in'; x.fillStyle = rgb(color, a); x.fillRect(0, 0, w, h); return c; };
+    const disk = r => { const o = []; for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r) o.push([dx, dy]); return o; };
+    const dilate = (src, r) => { if (r <= 0) return src; const [c, x] = canvasOf(w, h); for (const [dx, dy] of disk(Math.round(r))) x.drawImage(src, dx, dy); return c; };
+    const erode = (src, r) => { const [c, x] = canvasOf(w, h); x.drawImage(src, 0, 0); x.globalCompositeOperation = 'destination-in';
+      for (const [dx, dy] of disk(Math.round(r))) x.drawImage(src, dx, dy); return c; };
+    const blur = (src, r) => { if (r <= 0) return src; const [c, x] = canvasOf(w, h);
+      if ('filter' in x) { x.filter = `blur(${r / 2}px)`; x.drawImage(src, 0, 0); return c; }
+      const k = Math.max(1, Math.round(r / 2)), [t, tx] = canvasOf(Math.ceil(w / k), Math.ceil(h / k));  // no canvas filter (older Safari): downscale/upscale
+      tx.drawImage(src, 0, 0, t.width, t.height); x.drawImage(t, 0, 0, w, h); return c; };
+    const [out, ox] = canvasOf(w, h);
+    for (const [k, e] of all) {  // shadow and glow sit under the layer
+      if (k !== 'dropShadow' && k !== 'outerGlow') continue;
+      const size = px(e.size) * sc, spread = size * (px(e.choke ?? e.spread) / 100);
+      const a = (e.useGlobalLight !== false ? globalAngle : e.angle ?? globalAngle) * Math.PI / 180, d = k === 'dropShadow' ? px(e.distance) * sc : 0;
+      const sh = blur(dilate(tint(base, e.color, 1), spread), size - spread);
+      ox.globalAlpha = e.opacity ?? 1; ox.drawImage(sh, -Math.cos(a) * d, Math.sin(a) * d); ox.globalAlpha = 1;
+    }
+    for (const [k, e] of all) if (k === 'stroke' && e.position !== 'inside') {  // outside/center strokes under the layer
+      const r = px(e.size) * sc * (e.position === 'center' ? 0.5 : 1);
+      ox.globalAlpha = e.opacity ?? 1; ox.drawImage(dilate(tint(base, e.color, 1), r), 0, 0); ox.globalAlpha = 1;
+    }
+    const [fill, fx2] = canvasOf(w, h); fx2.globalAlpha = l.fillOpacity ?? 1; fx2.drawImage(base, 0, 0); fx2.globalAlpha = 1;
+    for (const [k, e] of all) if (k === 'solidFill') { fx2.globalAlpha = e.opacity ?? 1; fx2.drawImage(tint(base, e.color, 1), 0, 0); fx2.globalAlpha = 1; }
+    ox.drawImage(fill, 0, 0);
+    for (const [k, e] of all) if (k === 'stroke' && e.position !== 'outside') {  // inside/center: the band just inside the edge
+      const r = px(e.size) * sc * (e.position === 'center' ? 0.5 : 1), [band, bnx] = canvasOf(w, h);
+      bnx.drawImage(tint(base, e.color, 1), 0, 0); bnx.globalCompositeOperation = 'destination-out'; bnx.drawImage(erode(base, r), 0, 0);
+      ox.globalAlpha = e.opacity ?? 1; ox.drawImage(band, 0, 0); ox.globalAlpha = 1;
+    }
+    return { c: out, x: (l.left || 0) - m, y: (l.top || 0) - m };
   }
 
   // Work the setup out from the reference: which option each folder shows, what's hidden, what sits on top of what,

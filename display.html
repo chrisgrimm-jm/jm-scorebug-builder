@@ -50,9 +50,15 @@ function build(name, spec) {
       if (n.field) g.slots.push({ e, n, src });  // logo slot filled from a URL field
     }
     else if (n.t === 'text') {
+      // hscale: text stretched wider/narrower in Photoshop, scaled around its anchor point
+      const host = n.hscale ? el('g', { transform: `translate(${n.x} 0) scale(${n.hscale} 1) translate(${-n.x} 0)`,
+        style: 'transform-box:view-box;transform-origin:0 0' }, parent) : parent;  // the page's centered transform-origin would move it
       e = el('text', { x: n.x, y: n.y, 'text-anchor': n.anchor, fill: n.color, 'font-size': n.size,
-        'letter-spacing': n.track * n.size, style: `font-family:"${n.font}",sans-serif;${fallbackStyle(n.font)}` }, parent);
-      g.texts.push({ e, n });
+        'letter-spacing': n.track * n.size, style: `font-family:"${n.font}",sans-serif;${fallbackStyle(n.font)}` }, host);
+      // runs: one text with several sizes/fonts/colors ("15" big + "6" small), each part its own template
+      const spans = (n.runs || []).map(r => el('tspan', { 'font-size': r.size, fill: r.color,
+        style: `font-family:"${r.font}",sans-serif;${fallbackStyle(r.font)}` }, e));
+      g.texts.push({ e, n, spans });
     } else {
       e = el('g', {}, parent);
       n.children.forEach(c => draw(c, e));
@@ -120,15 +126,18 @@ function apply(first) {
   for (const [name, g] of Object.entries(G)) {
     const live = !first && g.svg.style.display === 'block';
     for (const t of g.texts) {
-      let s = t.n.tpl.replace(/\{(\w+)\}/g, (_, f) => vals[f] ?? '');
-      if (t.n.caps) s = s.toUpperCase();
-      if (t.e.textContent === s) continue;
+      const fill = tpl => { const s = tpl.replace(/\{(\w+)\}/g, (_, f) => vals[f] ?? ''); return t.n.caps ? s.toUpperCase() : s; };
+      const parts = t.spans.length ? t.n.runs.map(r => fill(r.tpl)) : [fill(t.n.tpl)];
+      const s = parts.join('\u0000');
+      if (t.cur === s) continue;
+      t.cur = s;
+      const write = () => { if (t.spans.length) t.spans.forEach((sp, i) => sp.textContent = parts[i]); else t.e.textContent = parts[0]; fit(t); };
       if (live) {  // value changed on air: flip it over
         t.e.animate([{ transform: 'none' }, { transform: 'scaleY(0)' }], { duration: 120, easing: 'ease-in' }).onfinish = () => {
-          t.e.textContent = s; fit(t);
+          write();
           t.e.animate([{ transform: 'scaleY(0)' }, { transform: 'none' }], { duration: 260, easing: EASE });
         };
-      } else { t.e.textContent = s; fit(t); }
+      } else write();
     }
     let refit = false;
     for (const { e, n, src } of g.slots) {  // no/invalid URL: keep the designer's placeholder art

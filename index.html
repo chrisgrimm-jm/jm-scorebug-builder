@@ -42,6 +42,8 @@
   .adj { padding-left: 70px; color: var(--dim); font-size: 12px; }
   .adj input { width: 56px; }
   .adj button { padding: 1px 6px; }
+  .run { display: inline-flex; align-items: center; gap: 3px; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; border: 1px solid #45415a; }
   .grip { cursor: grab; color: var(--dim); font-size: 16px; padding: 0 2px; user-select: none; }
   .row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
   .title { font-weight: 800; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -66,6 +68,7 @@
   <h1 id="h">Scorebug setup</h1>
   <select id="sport" hidden title="Sport"></select>
   <input id="title" placeholder="style name, e.g. Captains League bug" style="width:220px" hidden>
+  <button id="localFonts" hidden title="Chrome asks permission once, then the fonts go inside the style file">Use the fonts installed on this Mac</button>
   <label class="filebtn" id="openBtn" hidden>Open PSD, PNG zip or style file<input type="file" id="open" accept=".zip,.json,.psd,.otf,.ttf" multiple hidden></label>
   <label>Reference <select id="refop"><option value="0">off</option><option value=".5" selected>50%</option><option value="1">100%</option></select></label>
   <button id="auto" title="Match the pieces to the reference: picks options, stacking order, hidden pieces and finds the live text">Auto build from reference</button>
@@ -230,7 +233,8 @@ function adjustLogo(it, what, value) {
 const kind = t => /\{\w+\}/.test(t.tpl) ? 'LIVE TEXT' : 'FIXED TEXT · always on';
 const textCard = t => `
     <div class="row"><span class="grip" title="Drag to reorder">⠿</span><span class="kind">${kind(t)}</span>
-      <input data-k="tpl" value="${esc(t.tpl)}" placeholder="{awayScore} or fixed text like /" style="flex:1" title="Field in {braces} = live; no braces = fixed text that's always on">
+      <input data-k="tpl" value="${esc(t.tpl)}" placeholder="{awayScore} or fixed text like /" style="flex:1" title="Field in {braces} = live; no braces = fixed text that's always on" ${t.runs ? 'hidden' : ''}>
+      ${t.runs ? `<span class="hint" style="margin:0;flex:1">${t.runs.length} styles from Photoshop: edit each part below</span>` : ''}
       <button data-mv="-1" title="Up the stack">↑</button><button data-mv="1" title="Down the stack">↓</button>
       <button data-del title="Delete">✕</button></div>
     <div class="row">
@@ -240,6 +244,8 @@ const textCard = t => `
       <select data-k="anchor" title="Alignment: where the dot is">${[['start', 'Left'], ['middle', 'Center'], ['end', 'Right']].map(([v, l]) => `<option value="${v}" ${t.anchor === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
       <label><input data-k="caps" type="checkbox" ${t.caps ? 'checked' : ''}> CAPS</label>
     </div>
+    ${t.runs ? `<div class="row runs">${t.runs.map((r, i) => `<span class="run" title="${esc(r.font)} ${r.size}px">
+      <span class="swatch" style="background:${esc(r.color)}"></span><input data-run="${i}" value="${esc(r.tpl)}" placeholder="part ${i + 1}" style="width:${Math.max(4, r.tpl.length + 2)}ch"></span>`).join('')}</div>` : ''}
     <div class="row">x <input data-k="x" type="number" value="${t.x}"> y <input data-k="y" type="number" value="${t.y}">
       max width <input data-k="maxw" type="number" value="${t.maxw || ''}" placeholder="—" title="Long values squeeze to fit (names)"></div>`;
 
@@ -280,6 +286,13 @@ function renderLayers() {
         card.classList.add('sel');
       };
       card.querySelector('[data-del]').onclick = e => { e.stopPropagation(); edit.items.splice(edit.items.indexOf(t), 1); sel = null; mark(); changed(true); };
+      card.querySelectorAll('[data-run]').forEach(inp => inp.oninput = () => {  // one part of a multi-style text
+        t.runs[+inp.dataset.run].tpl = inp.value;
+        t.tpl = t.runs.map(r => r.tpl).join('');
+        inp.style.width = `${Math.max(4, inp.value.length + 2)}ch`;
+        seedSamples(); card.querySelector('.kind').textContent = kind(t);
+        changed(false);
+      });
       card.querySelectorAll('[data-k]').forEach(inp => inp.oninput = () => {
         const k = inp.dataset.k;
         t[k] = inp.type === 'checkbox' ? inp.checked : inp.type === 'number' ? (inp.value === '' ? null : +inp.value) : inp.value;
@@ -383,9 +396,9 @@ function fitView() {  // zoom the preview to the bug, not the whole 1920×1080 f
   const x1 = Math.min(edit.width, Math.max(...all.map(i => i.x + i.w)) + pad), y1 = Math.min(edit.height, Math.max(...all.map(i => i.y + i.h)) + pad);
   view = [x0, y0, x1 - x0, y1 - y0];
   $('stage').style.aspectRatio = `${view[2]} / ${view[3]}`;
-  if (edit.ref) Object.assign($('ref').style, {  // place the reference in view coordinates
+  if (edit.ref) Object.assign($('ref').style, { inset: 'auto' }, {  // place the reference in view coordinates (inset first: it resets left/top)
     left: `${(edit.ref.x - x0) / view[2] * 100}%`, top: `${(edit.ref.y - y0) / view[3] * 100}%`,
-    width: `${edit.ref.w / view[2] * 100}%`, height: `${edit.ref.h / view[3] * 100}%`, inset: 'auto' });
+    width: `${edit.ref.w / view[2] * 100}%`, height: `${edit.ref.h / view[3] * 100}%` });
 }
 
 function mark() {
@@ -461,6 +474,7 @@ $('open').onchange = async () => {
       fontFiles = { ...looseFonts, ...out.fonts }; await addFonts(fontFiles);
       if (!$('title').value) $('title').value = main.name.replace(/\.(zip|psd)$/i, '');
       await begin(out.edit, out.images);
+      offerLocalFonts();
       if (out.warnings) {  // a PSD: layer names already say what everything is, so no auto build
         say(`Opened ${main.name}: ${out.edit.items.filter(i => i.k === 'text').length} live text, ${out.edit.items.filter(i => i.k === 'img').length} pieces. ` +
           'Check the test values, then ' + (APP ? 'Save.' : 'Export.') + (out.warnings.length ? '\n⚠ ' + out.warnings.join('\n⚠ ') : ''));
@@ -476,6 +490,24 @@ $('open').onchange = async () => {
   $('openBtn').firstChild.textContent = 'Open PSD, PNG zip or style file';
   $('open').value = '';
 };
+
+// Fonts the bug uses but nobody supplied: Chrome can hand over fonts installed on this computer (it asks permission once).
+function offerLocalFonts() {
+  const used = [...new Set(edit.items.filter(i => i.k === 'text').flatMap(i => [i.font, ...(i.runs || []).map(r => r.font)]))];
+  const missing = used.filter(f => !fontUrls[f]);
+  $('localFonts').hidden = !missing.length || !('queryLocalFonts' in window);
+  $('localFonts').onclick = async () => {
+    try {
+      const found = await window.queryLocalFonts({ postscriptNames: missing });
+      const got = await PNGStyle.readFonts(await Promise.all(found.map(async f => ({ name: f.postscriptName + '.otf', buf: await (await f.blob()).arrayBuffer() }))));
+      Object.assign(fontFiles, got); await addFonts(got); rebuild(); dirty = true;
+      const still = missing.filter(f => !got[f]);
+      say(`Loaded ${Object.keys(got).length} font${Object.keys(got).length === 1 ? '' : 's'} from this Mac` + (Object.keys(got).length ? ` (${Object.keys(got).join(', ')}); they go inside the style file.` : '.') +
+        (still.length ? `\nNot installed here: ${still.join(', ')}. Install them, or select their .otf/.ttf with the PSD.` : ''), !!still.length);
+      $('localFonts').hidden = !still.length;
+    } catch (e) { say('Could not read this computer\'s fonts: ' + e.message, true); }
+  };
+}
 
 async function dataUrls() {  // the app's saved images are URLs; a style file carries the pictures inside
   const out = {};
