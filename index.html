@@ -130,7 +130,8 @@ function blocks() {
   const out = [];
   edit.items.forEach((it, i) => {
     const last = out[out.length - 1];
-    if (it.k === 'img' && it.folder && last && !last.text && last.folder === it.folder) last.idx.push(i);
+    // only a folder of options shares one card (one field for all); other pieces each get their own role
+    if (it.k === 'img' && it.role === 'pick' && it.folder && last && !last.text && last.folder === it.folder && edit.items[last.idx[0]].role === 'pick') last.idx.push(i);
     else out.push({ folder: it.k === 'img' ? it.folder : '', text: it.k === 'text', idx: [i] });
   });
   return out;
@@ -149,7 +150,8 @@ const pieceCard = (b, first) => {
   return `
     <div class="row">
       <span class="grip" title="Drag to reorder">⠿</span>
-      <span class="title">${esc(b.folder || first.name)} ${b.idx.length > 1 ? `<span class="folder">· ${b.idx.length} pieces</span>` : ''}</span>
+      <span class="title">${esc(first.role === 'pick' && b.folder ? b.folder : first.name)} ${b.idx.length > 1 ? `<span class="folder">· ${b.idx.length} pieces</span>` : first.role !== 'pick' && b.folder ? `<span class="folder">· ${esc(b.folder)}</span>` : ''}</span>
+      ${b.idx.length === 1 && ['always', 'slot'].includes(first.role) ? `<button data-teamtoggle title="Make this a team logo that changes with the team">Logo spot</button>` : ''}
       <button data-mv="-1" title="Up the stack">↑</button><button data-mv="1" title="Down the stack">↓</button>
     </div>
     <div class="row">
@@ -165,7 +167,7 @@ const pieceCard = (b, first) => {
           <button data-adj="left" title="Move left">←</button><button data-adj="right" title="Move right">→</button>
           <button data-adj="up" title="Move up">↑</button><button data-adj="down" title="Move down">↓</button>
           <button data-adj="remove" title="Remove this logo">✕</button></div>` : ''}`;
-    }).join('') + (b.idx.length === 1 && ['always', 'slot'].includes(first.role) ? `<div class="row">
+    }).join('') + (b.idx.length === 1 && ['always', 'slot'].includes(first.role) ? `<div class="row" data-teamrow hidden>
       <span class="hint" style="margin:0">Team logo spot for</span>
       <select data-teamspot>${['awayTeam', 'homeTeam'].map(f => `<option ${f === (first.x + first.w / 2 < bugMid() ? 'awayTeam' : 'homeTeam') ? 'selected' : ''}>${f}</option>`).join('')}</select>
       <button data-maketeam title="This logo becomes the fallback; add each team's PNG after">Make this a team logo spot</button></div>` : '')
@@ -286,6 +288,7 @@ function renderLayers() {
       });
       return;
     }
+    card.querySelector('[data-teamtoggle]')?.addEventListener('click', () => { const r = card.querySelector('[data-teamrow]'); r.hidden = !r.hidden; });
     card.querySelector('[data-maketeam]')?.addEventListener('click', () => {  // one fixed logo -> a folder of team options
       const f = card.querySelector('[data-teamspot]').value;
       Object.assign(first, { role: 'pick', field: f, value: '*', folder: `${f} logos` });  // the designer's logo = fallback

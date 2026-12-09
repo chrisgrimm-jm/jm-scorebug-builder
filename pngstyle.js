@@ -41,7 +41,9 @@ const PNGStyle = (() => {
 
   function guessField(name) {  // 'Left teams' -> awayTeam, 'Right teams' -> homeTeam, else camelCase
     const w = words(name.toLowerCase());
-    if (w.includes('team') || w.includes('teams')) {
+    if (w.includes('batting')) return 'battingTeam';  // Ball In Play logo groups
+    if (w.includes('bowling')) return 'bowlingTeam';
+    if (['team', 'teams', 'logo', 'logos'].some(x => w.includes(x))) {
       if (w.some(x => ['left', 'top', 'away'].includes(x))) return 'awayTeam';
       if (w.some(x => ['right', 'bottom', 'home'].includes(x))) return 'homeTeam';
     }
@@ -227,9 +229,10 @@ const PNGStyle = (() => {
     const text = l => {
       const t = l.text, st = t.style || {}, ps = t.paragraphStyle || {}, name = l.name.trim();
       const [xx, , , yy, tx, ty] = t.transform || [1, 0, 0, 1, l.left || 0, l.top || 0];
+      const tpl = /\{\w+\}/.test(name) ? name : String(t.text || name).replace(/[\r\n]+/g, ' ').trim();  // unnamed: fixed text, editable to {field}
       const size = (st.fontSize || 24) * yy, fc = st.fillColor || { r: 255, g: 255, b: 255 };
       const anchor = { left: 'start', right: 'end', center: 'middle' }[ps.justification] || 'start';
-      const it = { k: 'text', tpl: name, size: Math.round(size * 100) / 100, font: (st.font?.name || 'BebasNeue-Regular').replace(/^'|'$/g, ''),
+      const it = { k: 'text', tpl, size: Math.round(size * 100) / 100, font: (st.font?.name || 'BebasNeue-Regular').replace(/^'|'$/g, ''),
         color: '#' + [fc.r, fc.g, fc.b].map(v => Math.round(v ?? 255).toString(16).padStart(2, '0')).join(''), anchor, caps: st.fontCaps === 2, maxw: null };
       if (t.shapeType === 'box' && t.boxBounds) {  // paragraph box: fixed width, long values squeeze to fit
         const [bl, bt, br] = t.boxBounds, x0 = tx + bl * xx, w = (br - bl) * xx;
@@ -239,22 +242,37 @@ const PNGStyle = (() => {
       if (one) sample[one[1]] = t.text;
       return it;
     };
+    // A group whose layers all sit in the same spot (team logos) is a set of options, like a PNG folder
+    const box = l => [l.left || 0, l.top || 0, l.right || 0, l.bottom || 0];
+    const overlap = (a, b) => {  // shared area / combined area: ~same spot AND ~same size (a big plate under small ones is not)
+      const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+      const area = r => (r[2] - r[0]) * (r[3] - r[1]), both = w > 0 && h > 0 ? w * h : 0;
+      return both ? both / (area(a) + area(b) - both) : 0;
+    };
+    const stacked = kids => kids.length >= 2 && !kids.some(k => k.text || k.children) && kids.every(k => overlap(box(k), box(kids[0])) > 0.4);
+    const optName = n => (n || '').trim().split('.')[0].replace(/\(.*?\)/g, ' ')  // "Woogas.Logo-02" -> "Woogas"
+      .split(/\s+/).filter(w => w && !/^(logo|logos|copy|batting|bowling|circle\d*|\d+)$/i.test(w)).join(' ') || (n || '').trim();
     const walk = (layers, folder) => {
       for (const l of layers) {  // ag-psd lists layers bottom to top, like edit.items
-        const name = (l.name || '').trim();
-        if ((l.hidden && !dynamic(l)) || l.adjustment) continue;
-        if (l.text && /\{\w+\}/.test(name)) { items.push(text(l)); continue; }
+        const name = (l.name || '').trim(), sub = folder ? `${folder}/${name}` : name;
+        if ((l.hidden && !dynamic(l)) || l.adjustment) {
+          if (l.hidden && l.text) warnings.push(`Hidden text layer left out: "${name}" (show it in Photoshop if it belongs on the bug)`);
+          continue;
+        }
+        if (l.text) { items.push(text(l)); continue; }  // every text layer: live if named {field}, else fixed text you can make live
         const pick = name.match(/^\{(\w+)\}$/);
-        if (l.children && pick) {  // {field} group: each child is one option ("*" = shown when nothing matches)
-          for (const c of l.children) {
-            const p = piece(c, { role: 'pick', field: pick[1], value: (c.name || '').trim(), folder: folder ? `${folder}/${name}` : name });
+        const kids = (l.children || []).filter(k => !k.adjustment);
+        if (l.children && (pick || (!l.children.some(dynamic) && stacked(kids)))) {  // options: "*" = shown when nothing matches
+          const field = pick ? pick[1] : guessField(name);
+          for (const c of kids) {
+            const p = piece(c, { role: 'pick', field, value: pick ? (c.name || '').trim() : optName(c.name), folder: sub });
             if (p) items.push(p);
           }
           continue;
         }
-        if (l.children && l.children.some(dynamic)) { walk(l.children, folder ? `${folder}/${name}` : name); continue; }
-        const slot = !l.children && name.match(/^\{(\w+)\}$/);
-        const p = piece(l, slot ? { role: 'slot', field: slot[1] } : condOfName(name));
+        if (l.children) { walk(l.children, sub); continue; }  // keep every layer separate, grouped by its Photoshop group
+        const slot = name.match(/^\{(\w+)\}$/);
+        const p = piece(l, { folder, ...(slot ? { role: 'slot', field: slot[1] } : condOfName(name)) });
         if (p) items.push(p);
       }
     };
