@@ -491,6 +491,7 @@ $('open').onchange = async () => {
   $('open').value = '';
 };
 
+const b64 = buf => { let s = ''; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode(...u.subarray(i, i + 32768)); return btoa(s); };
 // Fonts the bug uses but nobody supplied: Chrome can hand over fonts installed on this computer (it asks permission once).
 function offerLocalFonts() {
   const used = [...new Set(edit.items.filter(i => i.k === 'text').flatMap(i => [i.font, ...(i.runs || []).map(r => r.font)]))];
@@ -498,12 +499,23 @@ function offerLocalFonts() {
   $('localFonts').hidden = !missing.length || !('queryLocalFonts' in window);
   $('localFonts').onclick = async () => {
     try {
-      const found = await window.queryLocalFonts({ postscriptNames: missing });
-      const got = await PNGStyle.readFonts(await Promise.all(found.map(async f => ({ name: f.postscriptName + '.otf', buf: await (await f.blob()).arrayBuffer() }))));
+      // Ask for every installed font and match loosely: an installed copy's internal name can differ from Photoshop's
+      // ("RefrigeratorDeluxe-Heavy" vs "Refrigerator Deluxe Heavy"). An empty list means Chrome wasn't allowed to look.
+      const all = await window.queryLocalFonts();
+      if (!all.length) throw new Error('Chrome was not allowed to read the fonts. Click the lock icon left of the address bar → Site settings → Fonts → Allow, then try again.');
+      const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const found = missing.map(want => all.find(f => [f.postscriptName, f.fullName, `${f.family}${f.style}`].some(n => norm(n) === norm(want)))).filter(Boolean);
+      const got = {};
+      for (const [i, f] of found.entries()) {  // file it under the name the PSD uses, so the text finds it
+        const buf = await (await f.blob()).arrayBuffer(), want = missing.find(m => [f.postscriptName, f.fullName, `${f.family}${f.style}`].some(n => norm(n) === norm(m)));
+        if (want) got[want] = 'data:font/otf;base64,' + b64(buf);
+      }
       Object.assign(fontFiles, got); await addFonts(got); rebuild(); dirty = true;
       const still = missing.filter(f => !got[f]);
+      const near = still.map(m => { const fam = norm(m).slice(0, 8); return all.filter(f => norm(f.fullName).startsWith(fam)).slice(0, 4).map(f => f.fullName); }).flat();
       say(`Loaded ${Object.keys(got).length} font${Object.keys(got).length === 1 ? '' : 's'} from this Mac` + (Object.keys(got).length ? ` (${Object.keys(got).join(', ')}); they go inside the style file.` : '.') +
-        (still.length ? `\nNot installed here: ${still.join(', ')}. Install them, or select their .otf/.ttf with the PSD.` : ''), !!still.length);
+        (still.length ? `\nNot found: ${still.join(', ')}.` + (near.length ? ` Similar fonts installed: ${[...new Set(near)].join(', ')}.` : '') +
+          ' If you just installed them, fully quit and reopen Chrome (it reads fonts at startup). Or select their .otf/.ttf with the PSD.' : ''), !!still.length);
       $('localFonts').hidden = !still.length;
     } catch (e) { say('Could not read this computer\'s fonts: ' + e.message, true); }
   };
